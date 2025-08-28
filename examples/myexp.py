@@ -1,6 +1,7 @@
 import torch
 from torch.utils.data import Dataset
 import openstl.datasets.dataloader_ocean as dataloader_ocean
+import multiprocessing as mp
 
 pre_seq_length = 24
 aft_seq_length = 1
@@ -13,7 +14,7 @@ custom_training_config = {
     'total_length': pre_seq_length + aft_seq_length,
     'batch_size': 1,
     'val_batch_size': 1,
-    'epoch': 3,
+    'epoch': 50,
     'lr': 0.0001,   
     'metrics': ['mse', 'mae'],
     'ex_name': 'custom_exp',
@@ -46,13 +47,17 @@ if __name__ == '__main__':
             val_batch_size=1,
             test_batch_size=1,
             data_root='E:/HYCOM/merged_3hr_hycom_2000_2024',
-            num_workers=8, var_name=var_name,
+            num_workers=0, var_name=var_name,
             train_time=['2000', '2019'],
             val_time=['2020', '2021'],
             test_time=['2022', '2024'],
             idx_in=range(-pre_seq_length+1, 1),  # [-2, -1, 0]
             idx_out=range(1, aft_seq_length+1),  # [1]
             step=step, levels=levels, use_augment=True)
+    
+    # 或者使用更安全的检测方式
+    if mp.get_start_method(allow_none=True) != 'spawn':
+        mp.set_start_method('spawn', force=True)
     
     args = create_parser().parse_args([])
     config = args.__dict__
