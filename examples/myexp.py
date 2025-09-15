@@ -17,6 +17,7 @@ pre_seq_length = 24
 aft_seq_length = 1
 step, levels = 1, 0
 var_name = ['water_u', 'water_temp', 'water_v', 'salinity']
+num_levels = 40
 
 
 custom_training_config = {
@@ -28,9 +29,9 @@ custom_training_config = {
     'epoch': 50,
     'lr': 0.001,
     'metrics': ['mse', 'mae'],
-    'ex_name': 'simvp_padding_aug',
+    'ex_name': 'simvp_padding_aug_600m',
     'dataname': 'HYCOM',
-    'in_shape': [pre_seq_length, 4, 80, 120],
+    'in_shape': [pre_seq_length, 4*num_levels, 80, 120],
     'device': 'cuda' if torch.cuda.is_available() else 'cpu',
     'fp16': True,
 }
@@ -39,6 +40,7 @@ custom_model_config = {
     # For MetaVP models, the most important hyperparameters are: 
     # N_S, N_T, hid_S, hid_T, model_type
     'method': 'SimVP',
+    'sched': 'cosine',
     # Users can either using a config file or directly set these hyperparameters 
     # 'config_file': 'configs/custom/example_model.py',
     
@@ -46,8 +48,8 @@ custom_model_config = {
     'model_type': 'gSTA',
     'N_S': 6,
     'N_T': 4,
-    'hid_S': 64,
-    'hid_T': 256
+    'hid_S': 64*2,
+    'hid_T': 256*2,
 }
 
 from openstl.api import BaseExperiment
@@ -56,30 +58,37 @@ from openstl.utils import create_parser, default_parser
 if __name__ == '__main__':
     dataloader_train, dataloader_val, dataloader_test = \
     dataloader_ocean.load_data(batch_size=4,
-            val_batch_size=1,
-            test_batch_size=1,
-            data_root='E:/HYCOM/merged_3hr_hycom_2000_2024',
-            num_workers=0, var_name=var_name,
-            train_time=['2000', '2019'],
-            val_time=['2020', '2021'],
-            test_time=['2022', '2024'],
-            width_pad=3, height_pad=2,
-            idx_in=range(-pre_seq_length+1, 1),  # [-2, -1, 0]
-            idx_out=range(1, aft_seq_length+1),  # [1]
-            persistent_workers=False,
-            step=step, levels=levels, use_augment=True)
+                val_batch_size=1,
+                test_batch_size=1,
+                data_root=r'D:\HYCOM\all_deps_years',
+                num_workers=0, var_name=var_name,
+                train_time=['2000', '2019'],
+                val_time=['2020', '2021'],
+                test_time=['2022', '2024'],
+                idx_in=range(-pre_seq_length+1, 1),
+                idx_out=range(1, aft_seq_length+1),
+                width_pad=3,height_pad=2,
+                num_levels=num_levels, use_augment=True, persistent_workers=False)
     
     # # 或者使用更安全的检测方式
     # if mp.get_start_method(allow_none=True) != 'spawn':
     #     mp.set_start_method('spawn', force=True)
 
-    checkpoint_path = r".\work_dirs\simvp_padding_aug\checkpoints\best-epoch=01-val_loss=0.114.ckpt"  # 替换为你的checkpoint路径
+    # checkpoint_path = r".\work_dirs\simvp_padding_aug\checkpoints\best-epoch=01-val_loss=0.114.ckpt"  # 替换为你的checkpoint路径
     # 🔑 使用Lightning的resume功能
     args = create_parser().parse_args([
-        '--ckpt_path', checkpoint_path,  # 直接传递checkpoint路径
+        # '--ckpt_path', checkpoint_path,  # 直接传递checkpoint路径
     ])
     args.profiler = 'simple'   # 或 'advanced'
     config = args.__dict__
+    
+    levels = [0.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 15.0,
+                      20.0, 25.0, 30.0, 35.0, 40.0, 45.0, 50.0, 60.0,
+                      70.0, 80.0, 90.0, 100.0, 125.0, 150.0, 200.0,
+                      250.0, 300.0, 350.0, 400.0, 500.0,
+                      600.0, 700.0, 800.0, 900.0, 1000.0,
+                      1250.0, 1500.0, 2000.0, 2500.0, 3000.0,
+                      4000.0, 5000.0]
 
     # update the training config
     config.update(custom_training_config)
