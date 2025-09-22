@@ -45,5 +45,7 @@ class SimVP(Base_method):
         batch_x, batch_y = batch
         pred_y = self(batch_x)
         loss = self.criterion(pred_y, batch_y)
+        if loss.isnan().any():
+            print("NaN loss detected!")
         self.log('train_loss', loss, on_step=True, on_epoch=True, prog_bar=True)
         return loss

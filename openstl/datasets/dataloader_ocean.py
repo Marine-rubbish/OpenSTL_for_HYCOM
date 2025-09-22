@@ -14,6 +14,7 @@ import glob
 from datetime import datetime
 from functools import lru_cache
 import time, logging
+import h5py
 
 try:
     import xarray as xr
@@ -22,23 +23,42 @@ except ImportError:
 
 
 class HYCOMDataset(Dataset):
-    """HYCOM Dataset <http://arxiv.org/abs/2002.00469>`_
-
+    """
+    HYCOM Dataset for spatio-temporal forecasting, based on HYCOM ocean data.
+    This dataset class loads HYCOM data from .npy files, supporting time-series prediction
+    with input and output indices. It handles leap years, data augmentation, and efficient
+    loading via memory-mapped arrays. Reference: http://arxiv.org/abs/2002.00469
+    ---
     Args:
-        data_root (str): Path to the dataset.
-        data_name (str|list): Name(s) of the weather modality in HYCOM.
-        training_time (list): The arrange of years for training.
-        idx_in (list): The list of input indices.
-        idx_out (list): The list of output indices to predict.
-        step (int): Sampling step in the time dimension.
-        levels (int|list|"all"): Level(s) to use.
-        data_split (str): The resolution (degree) of Wheather Bench splits.
-        use_augment (bool): Whether to use augmentations (defaults to False).
+        data_root (str): Path to the dataset root.
+        training_time (list): Training time range.
+        file_list (list): Sorted list of .npy file paths.
+        data (list): List of memory-mapped arrays for each year's data.
+        range_start_pos (int): Global start index for the training range.
+        range_end_pos (int): Global end index for the training range.
+        base_time (datetime): Base datetime for index calculations (2000-01-01).
+        idx_in (np.ndarray): Array of input indices.
+        idx_out (np.ndarray): Array of output indices.
+        stats (dict): Statistics for normalization.
+        width_pad (int): Width padding value.
+        height_pad (int): Height padding value.
+        transform_data (callable): Data transformation function.
+        transform_labels (callable): Labels transformation function.
+        use_augment (bool): Augmentation flag.
+        valid_idx (np.ndarray): Valid indices for sampling within the range.
+    Methods:
+        __len__(): Returns the number of valid samples.
+        __getitem__(index): Retrieves a sample by index, loading data and labels.
+        get_item_seq(index): Retrieves a sample for sequential data (incomplete in code).
+        convert_global_index_to_yearly(index): Converts a global index to year and yearly index.
+        _load_data_npy(data_filename, data_shape): Loads data from a .npy file using memmap.
+        _augment_seq(seqs, crop_scale): Applies augmentations to a sequence of frames.
+        __getstate__(): Custom pickle state to exclude large data arrays.
     """
 
     def __init__(self, data_root, training_time,
                  idx_in, idx_out, num_levels=0, stats=None, width_pad=0, height_pad=0,
-                 transform_data=None, transform_labels=None, use_augment=False):
+                 if_seq=True, transform_data=None, transform_labels=None, use_augment=False):
         super().__init__()
         self.mean = None
         self.std = None
@@ -90,6 +110,18 @@ class HYCOMDataset(Dataset):
 
         self.valid_idx = np.array(
             range(self.range_start_pos-idx_in[0], self.range_end_pos-idx_out[-1]-1))
+        
+        def load_step_data(start_idx, end_idx):
+            """加载一个 step 的数据到内存"""
+            data_list = []
+            for idx in range(start_idx, end_idx):
+                year, yearly_idx = self.convert_global_index_to_yearly(idx)
+                data_list.append(self.data[year][yearly_idx])
+            return np.stack(data_list, axis=0)  # shape: [T, C, H, W]
+        
+        # # 预加载 一个step的data到内存
+        # self.data_step = load_step_data(self.range_start_pos, self.range_end_pos)
+        
         
     def __getstate__(self):
         """确保在 pickling Dataset 时不包含大数组/ memmap，减少 spawn 开销。"""
@@ -145,8 +177,6 @@ class HYCOMDataset(Dataset):
         t0 = time.time()
         index = self.valid_idx[index]
         index = int(index)
-    
-        # print(f"Loading data at index: {index}, newest filename: {self.file_names[index]}\n")
 
         file_in_start = index + self.idx_in[0]
         file_in_end = index + self.idx_in[-1] + 1
@@ -193,6 +223,46 @@ class HYCOMDataset(Dataset):
         # print(f"total time={(t3-t0):.4f}s")
 
         return data, labels
+    
+    def get_item_seq(self, index):
+        """
+        Get item when data is a continuous sequence, loading data and labels from npy memmap.
+        ---
+        Args:
+            index (int): Index of the item to retrieve.
+        Returns:
+            tuple: A tuple containing the data and labels tensors.
+        """
+        # data 在init中已经加载为一个连续的序列
+        index = self.valid_idx[index]
+        index = int(index)
+        
+        # 只加载labels
+        file_out_start = index + self.idx_out[0]
+        file_out_end = index + self.idx_out[-1] + 1
+        year_out_start, yearly_out_start = self.convert_global_index_to_yearly(file_out_start)
+        year_out_end, yearly_out_end = self.convert_global_index_to_yearly(file_out_end)
+        
+        if year_out_start == year_out_end:
+            labels = self.data[year_out_start][yearly_out_start:yearly_out_end, :]
+        else:
+            tmp1 = self.data[year_out_start][yearly_out_start:]
+            tmp2 = self.data[year_out_end][:yearly_out_end]
+            labels = np.concatenate([tmp1, tmp2], axis=0)
+
+        data = torch.from_numpy(data).float()  # shape: [T_in, C, H, W]
+        labels = torch.from_numpy(labels).float()  # shape: [T_out, C, H, W]
+
+        if self.width_pad > 0 or self.height_pad > 0:
+            data = F.pad(data, (self.width_pad, self.width_pad, self.height_pad, self.height_pad), mode='constant', value=0)
+            labels = F.pad(labels, (self.width_pad, self.width_pad, self.height_pad, self.height_pad), mode='constant', value=0)
+        if self.use_augment:
+            len_data = self.idx_in.shape[0]
+            seqs = self._augment_seq(torch.cat([data, labels], dim=0), crop_scale=0.96)
+            data = seqs[:len_data, ...]
+            labels = seqs[len_data:, ...]
+
+        return labels
     
     # 换算函数：将全局样本索引 (file_index) 换算成每年 npy 中的年份和年内下标
     # 考虑闰年问题：每3小时一个样本，非闰年365*8=2920，闰年366*8=2928
@@ -285,7 +355,7 @@ if __name__ == '__main__':
         load_data(batch_size=4,
                 val_batch_size=1,
                 test_batch_size=1,
-                data_root=r'C:\Users\10335\OneDrive - Microsoft 365\HYCOM\all_deps_years',
+                data_root=r'D:\HYCOM\all_deps_years',
                 num_workers=0, var_name=var_name,
                 train_time=['2000', '2019'],
                 val_time=['2020', '2021'],
@@ -296,9 +366,13 @@ if __name__ == '__main__':
 
     for i, (x, y) in enumerate(dataloader_train):
         print(f"Batch {i}: x.shape={x.shape}, y.shape={y.shape}")
-        if i == 2:
-            print(x, y)
-            break
+        if i >= 699 and i <= 749:
+            if i == 729:
+                pass
+            # print(x, y)
+            print(x.isnan().any(), y.isnan().any())
+            print(torch.all(x == 0), torch.all(y == 0))
+            pass
 
     # target = 1000
     # batch_size = 4
