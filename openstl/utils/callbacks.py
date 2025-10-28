@@ -62,6 +62,7 @@ class BestCheckpointCallback(ModelCheckpoint):
         checkpoint_callback = trainer.checkpoint_callback
         if checkpoint_callback and checkpoint_callback.best_model_path and trainer.global_rank == 0:
             best_path = checkpoint_callback.best_model_path
+            best_path = best_path.replace("\\", "/").replace("C:", "/mnt/c")
             shutil.copy(best_path, osp.join(osp.dirname(best_path), 'best.ckpt'))
 
     def on_test_end(self, trainer, pl_module):

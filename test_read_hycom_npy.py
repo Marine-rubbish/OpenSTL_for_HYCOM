@@ -5,7 +5,7 @@ import matplotlib.pyplot as plt
 npy_dirname = r'D:\HYCOM\all_deps_years'
 npy_filename = 'hycom_data_all_deps_2000.npy'
 npy_filepath = os.path.join(npy_dirname, npy_filename)
-shape = (1, 4*40, 80, 120)  # (time, depth, lat, lon)
+shape = (2928, 4*40, 76, 114)  # (time, depth, lat, lon)
 
 stats = np.load('E:/HYCOM/mega_hycom_data_all_deps_stats_full.npy', allow_pickle=True).item()
 

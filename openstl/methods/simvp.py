@@ -1,6 +1,7 @@
 import torch
 from openstl.models import SimVP_Model
 from .base_method import Base_method
+import gc
 
 
 class SimVP(Base_method):
@@ -16,6 +17,13 @@ class SimVP(Base_method):
 
     def _build_model(self, **args):
         return SimVP_Model(**args)
+    
+    def memory_cleanup(self):
+        """定期清理内存"""
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+            torch.cuda.synchronize()
+        gc.collect()
 
     def forward(self, batch_x, batch_y=None, **kwargs):
         pre_seq_length, aft_seq_length = self.hparams.pre_seq_length, self.hparams.aft_seq_length
@@ -47,5 +55,7 @@ class SimVP(Base_method):
         loss = self.criterion(pred_y, batch_y)
         if loss.isnan().any():
             print("NaN loss detected!")
+        if batch_idx % 5000 == 0:
+            self.memory_cleanup()
         self.log('train_loss', loss, on_step=True, on_epoch=True, prog_bar=True)
         return loss

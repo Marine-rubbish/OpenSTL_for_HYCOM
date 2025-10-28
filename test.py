@@ -102,16 +102,18 @@ if __name__ == '__main__':
     
     # Calculate number of samples in 2000, sampled every 3 hours
     # Calculate number of samples in 2000 hours, sampled every 3 hours
-    num_times = 73056
+    # num_times = 73056
 
-    # Path to data, fallback to local if OneDrive not mounted
-    npy_dir = r"C:\Users\10335\OneDrive - Microsoft 365\HYCOM\all_deps_years"
-    # npy_dir = r"D:\HYCOM\all_deps_years"
-    npy_filename = r"hycom_data_all_deps_2000.npy"  # Adjust as needed
-    npy_filename = os.path.join(npy_dir, npy_filename)
+    # # Path to data, fallback to local if OneDrive not mounted
+    # npy_dir = r"C:\Users\10335\OneDrive - Microsoft 365\HYCOM\all_deps_years"
+    # # npy_dir = r"D:\HYCOM\all_deps_years"
+    # npy_filename = r"hycom_data_all_deps_2000.npy"  # Adjust as needed
+    # npy_filename = os.path.join(npy_dir, npy_filename)
 
-    # Load the data using memmap
-    data = read_slice(npy_filename, dtype=np.float32, shape=(num_times, 4*29, 76, 114), start=20, size=25, axis=0)
-    print(data.shape)  # Should print (25, 116, 76, 114)
-    print(data.dtype)  # Should print float32
+    # # Load the data using memmap
+    # data = read_slice(npy_filename, dtype=np.float32, shape=(num_times, 4*29, 76, 114), start=20, size=25, axis=0)
+    # print(data.shape)  # Should print (25, 116, 76, 114)
+    # print(data.dtype)  # Should print float32
     # mm = np.memmap(npy_filename, dtype=np.float32, mode='r', shape=(num_times, 4*29, 76, 114))
+    
+    pass

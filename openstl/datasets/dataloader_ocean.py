@@ -60,8 +60,8 @@ class HYCOMDataset(Dataset):
                  idx_in, idx_out, num_levels=0, stats=None, width_pad=0, height_pad=0,
                  if_seq=True, transform_data=None, transform_labels=None, use_augment=False):
         super().__init__()
-        self.mean = None
-        self.std = None
+        self.mean = 0
+        self.std = 1
         self.data_root = data_root
         # 保存训练时间范围
         self.training_time = training_time
@@ -109,7 +109,7 @@ class HYCOMDataset(Dataset):
         self.use_augment = use_augment
 
         self.valid_idx = np.array(
-            range(self.range_start_pos-idx_in[0], self.range_end_pos-idx_out[-1]-1))
+            range(self.range_start_pos-idx_in[0], self.range_end_pos-idx_out[-1]))
         
         def load_step_data(start_idx, end_idx):
             """加载一个 step 的数据到内存"""
@@ -174,7 +174,13 @@ class HYCOMDataset(Dataset):
         Returns:
             tuple: A tuple containing the data and labels tensors.
         """
-        t0 = time.time()
+        # 如果 worker 进程里尚未打开 memmaps，则在第一次 __getitem__ 时重新打开
+        if not hasattr(self, '_memmap_ready'):
+            try:
+                self.reopen_memmaps()
+                self._memmap_ready = True
+            except Exception as e:
+                logging.exception("reopen_memmaps failed in __getitem__: %s", e)
         index = self.valid_idx[index]
         index = int(index)
 
@@ -198,21 +204,27 @@ class HYCOMDataset(Dataset):
             tmp1 = self.data[year_in_start][yearly_in_start:]
             tmp2 = self.data[year_in_end][:yearly_in_end]
             data = np.concatenate([tmp1, tmp2], axis=0)
-        
+
         if year_out_start == year_out_end:
             labels = self.data[year_out_start][yearly_out_start:yearly_out_end, :]
+        elif year_out_end > len(self.data)-1:
+            labels = self.data[year_out_start][yearly_out_start:, :]
         else:
             tmp1 = self.data[year_out_start][yearly_out_start:]
             tmp2 = self.data[year_out_end][:yearly_out_end]
             labels = np.concatenate([tmp1, tmp2], axis=0)
 
-        data = torch.from_numpy(data).float()  # shape: [T_in, C, H, W]
-        labels = torch.from_numpy(labels).float()  # shape: [T_out, C, H, W]
+        data = torch.as_tensor(data)  # shape: [T_in, C, H, W]
+        labels = torch.as_tensor(labels)  # shape: [T_out, C, H, W]
 
         if self.width_pad > 0 or self.height_pad > 0:
-            data = F.pad(data, (self.width_pad, self.width_pad, self.height_pad, self.height_pad), mode='constant', value=0)
-            labels = F.pad(labels, (self.width_pad, self.width_pad, self.height_pad, self.height_pad), mode='constant', value=0)
-        t3 = time.time()
+            # 合并后一次性 pad，再分割回 data/labels，减少重复操作
+            seqs = torch.cat([data, labels], dim=0)  # shape: [T_total, C, H, W]
+            seqs = F.pad(seqs, (self.width_pad, self.width_pad, self.height_pad, self.height_pad),
+                         mode='constant', value=0)
+            len_data = data.shape[0]
+            data = seqs[:len_data, ...]
+            labels = seqs[len_data:, ...]
         # print('data shape after pad:', data.shape)
         if self.use_augment:
             len_data = self.idx_in.shape[0]
@@ -226,7 +238,7 @@ class HYCOMDataset(Dataset):
     
     def get_item_seq(self, index):
         """
-        Get item when data is a continuous sequence, loading data and labels from npy memmap.
+        Get item when data is a continuous sequence, loading data and labels from np.load().
         ---
         Args:
             index (int): Index of the item to retrieve.
@@ -291,10 +303,33 @@ class HYCOMDataset(Dataset):
         if not osp.exists(pattern):
             print(f"Warning: No file found for {pattern}.")
             assert False and f'Please check the data path {self.data_root}/{data_name}.npy'
-        data = np.memmap(pattern, dtype=np.float32, mode='r', shape=data_shape)
+        data = np.load(pattern, mmap_mode='r')
         if data_shape is None:
             assert False and 'Please specify the data shape when loading npy file'
         return data
+    
+    def reopen_memmaps(self):
+        """
+        Called in each worker process to (re)open memmap arrays locally.
+        Avoids relying on pickled memmap objects from the main process.
+        """
+        # 如果已经有 data 并且是 memmap，直接返回
+        if getattr(self, 'data', None):
+            # 若 data 中为 None 或空列表，继续打开
+            if len(self.data) > 0 and self.data[0] is not None:
+                return
+        self.data = []
+        for idx, file_name in enumerate(self.file_list):
+            if self.__is_leap_year(idx):
+                shape = (2928, 4 * getattr(self, 'num_levels', 0), 76, 114)
+            else:
+                shape = (2920, 4 * getattr(self, 'num_levels', 0), 76, 114)
+            try:
+                self.data.append(self._load_data_npy(file_name, shape))
+            except Exception as e:
+                # 打印警告但不要崩溃，让 worker 能尽量启动
+                print(f"[worker reopen_memmaps] failed open {file_name}: {e}")
+                self.data.append(None)
 
 
 def load_data(batch_size,
@@ -325,7 +360,7 @@ def load_data(batch_size,
     dataloader_train = create_loader(train_set,
                                      batch_size=batch_size,
                                      shuffle=False, is_training=True,
-                                     pin_memory=True, drop_last=True,
+                                     pin_memory=True, drop_last=False,
                                      num_workers=num_workers, persistent_workers=persistent_workers,
                                      distributed=distributed, use_prefetcher=use_prefetcher)
     dataloader_val = create_loader(val_set,
@@ -351,28 +386,34 @@ if __name__ == '__main__':
     aft_seq_length = 1
     num_levels = 40
     levels = 0
-    dataloader_train, _, _ = \
+    dataloader_train, _, dataloader_test = \
         load_data(batch_size=4,
                 val_batch_size=1,
                 test_batch_size=1,
-                data_root=r'D:\HYCOM\all_deps_years',
+                # data_root=r'D:\HYCOM\all_deps_years',
+                data_root=r'/mnt/d/HYCOM/all_deps_years',
                 num_workers=0, var_name=var_name,
                 train_time=['2000', '2019'],
                 val_time=['2020', '2021'],
-                test_time=['2022', '2024'],
+                test_time=['2024', '2024'],
                 idx_in=range(-pre_seq_length+1, 1),
                 idx_out=range(1, aft_seq_length+1),
                 num_levels=num_levels, use_augment=True, persistent_workers=False)
 
     for i, (x, y) in enumerate(dataloader_train):
         print(f"Batch {i}: x.shape={x.shape}, y.shape={y.shape}")
-        if i >= 699 and i <= 749:
-            if i == 729:
-                pass
-            # print(x, y)
-            print(x.isnan().any(), y.isnan().any())
-            print(torch.all(x == 0), torch.all(y == 0))
+        if(i == 2825):
             pass
+        # if i >= 699 and i <= 749:
+        #     if i == 729:
+        #         pass
+        #     # print(x, y)
+        #     print(x.isnan().any(), y.isnan().any())
+        #     print(torch.all(x == 0), torch.all(y == 0))
+        pass
+    
+    print(len(dataloader_test.dataset))
+    pass
 
     # target = 1000
     # batch_size = 4
