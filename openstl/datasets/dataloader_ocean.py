@@ -70,10 +70,10 @@ class HYCOMDataset(Dataset):
         self.data = []  # 延迟加载 memmap，见 __getitem__
         for idx, file_name in enumerate(self.file_list):
             if self.__is_leap_year(idx):
-                shape = (2928, 4*num_levels, 76, 114)  # 默认形状
+                shape = (366, 4*num_levels, 76, 114)  # 默认形状
                 self.data.append(self._load_data_npy(file_name, shape))
             else:
-                shape = (2920, 4*num_levels, 76, 114)  # 默认形状
+                shape = (365, 4*num_levels, 76, 114)  # 默认形状
                 self.data.append(self._load_data_npy(file_name, shape))
 
         # 构造起始、结束时间
@@ -91,7 +91,7 @@ class HYCOMDataset(Dataset):
                 return 0
             delta = dt - self.base_time
             total_hours = delta.total_seconds() / 3600
-            index = int(total_hours // 3)
+            index = int(total_hours // 24)
             return index
         
         # 计算起始和结束位置的全局索引
@@ -282,7 +282,7 @@ class HYCOMDataset(Dataset):
         return (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
     
     def __samples_in_year(self, year):
-        return 366 * 8 if self.__is_leap_year(year) else 365 * 8
+        return 366 if self.__is_leap_year(year) else 365
     
     def convert_global_index_to_yearly(self, index):
         year = 0
@@ -321,9 +321,9 @@ class HYCOMDataset(Dataset):
         self.data = []
         for idx, file_name in enumerate(self.file_list):
             if self.__is_leap_year(idx):
-                shape = (2928, 4 * getattr(self, 'num_levels', 0), 76, 114)
+                shape = (366, 4 * getattr(self, 'num_levels', 0), 76, 114)
             else:
-                shape = (2920, 4 * getattr(self, 'num_levels', 0), 76, 114)
+                shape = (365, 4 * getattr(self, 'num_levels', 0), 76, 114)
             try:
                 self.data.append(self._load_data_npy(file_name, shape))
             except Exception as e:
@@ -342,7 +342,7 @@ def load_data(batch_size,
               test_time=['2017', '2018'],
               idx_in=[-11, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0],
               idx_out=[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
-              num_levels=29,width_pad=0, height_pad=0,
+              num_levels=40,width_pad=0, height_pad=0,
               persistent_workers=False,
               distributed=False, use_augment=False, use_prefetcher=False, drop_last=False,
               **kwargs):

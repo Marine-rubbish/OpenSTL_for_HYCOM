@@ -39,11 +39,10 @@ if os.name == 'posix':
     except Exception:
         pass
 
-pre_seq_length = 24
-aft_seq_length = 1
-step, levels = 1, 0
-var_name = ['water_u', 'water_temp', 'water_v', 'salinity']
-num_levels = 40
+pre_seq_length = 36     # 输入序列长度
+aft_seq_length = 1      # 预测序列长度
+var_names = ['water_u', 'water_temp', 'water_v', 'salinity']    # 选择的变量
+num_levels = 40         # 使用的深度层数
 
 
 custom_training_config = {
@@ -53,29 +52,29 @@ custom_training_config = {
     'batch_size': 1,
     'val_batch_size': 1,
     'epoch': 50,
-    'lr': 0.0002,
-    'metrics': ['mse', 'mae'],
-    'ex_name': 'simvp_padding_aug_all_deps_wsl',
-    'dataname': 'HYCOM',
-    'in_shape': [pre_seq_length, 4*num_levels, 80, 120],
+    'lr': 0.0002,                                           # 初始学习率
+    'metrics': ['mse', 'mae'],                              # 评估指标
+    'ex_name': 'simvp_padding_daily_pre36',            # 实验名称，会在work_dirs下创建对应名称的工作目录
+    'dataname': 'HYCOM',                                    # 数据集名称
+    'in_shape': [pre_seq_length, 4*num_levels, 80, 120],    # 输入数据的形状 [时间, 通道, 高度, 宽度]
     'device': 'cuda' if torch.cuda.is_available() else 'cpu',
     'fp16': True,
 }
 
+
 custom_model_config = {
     # For MetaVP models, the most important hyperparameters are: 
     # N_S, N_T, hid_S, hid_T, model_type
-    'method': 'SimVP',
-    'sched': 'cosine',
     # Users can either using a config file or directly set these hyperparameters 
     # 'config_file': 'configs/custom/example_model.py',
-    
+    'method': 'SimVP',                   # 模型名称
+    'sched': 'cosine',                   # 学习率调度方式 
     # Here, we directly set these parameters
-    'model_type': 'gSTA',
-    'N_S': 6,
-    'N_T': 4,
-    'hid_S': 64*2,
-    'hid_T': 256*2,
+    'model_type': 'gSTA',                # Translator类型
+    'N_S': 6,                            # Encoder 和 Decoder 的层数
+    'N_T': 4,                            # Translator的层数  
+    'hid_S': 64*2,                       # Encoder 和 Decoder 的隐藏通道数    
+    'hid_T': 256*2,                      # Translator的隐藏通道数
 }
 
 from openstl.api import BaseExperiment
@@ -88,15 +87,15 @@ if __name__ == '__main__':
                 val_batch_size=1,
                 test_batch_size=1,
                 # data_root=r'D:\HYCOM\all_deps_years',
-                data_root=r'/mnt/d/HYCOM/all_deps_years',
-                num_workers=6, var_name=var_name,
-                train_time=['2000', '2019'],
-                val_time=['2020', '2021'],
-                test_time=['2022', '2024'],
-                idx_in=range(-pre_seq_length+1, 1),
-                idx_out=range(1, aft_seq_length+1),
-                width_pad=3,height_pad=2, use_prefetcher=True,
-                pin_memory=True, persistent_workers=True,
+                data_root=r'/mnt/d/HYCOM/daily',
+                num_workers=6,
+                train_time=['2000', '2019'],                    # 训练集时间范围
+                val_time=['2020', '2021'],                      # 验证集时间范围
+                test_time=['2022', '2024'],                     # 测试集时间范围
+                idx_in=range(-pre_seq_length+1, 1),             # 输入时间步索引
+                idx_out=range(1, aft_seq_length+1),             # 输出时间步索引
+                width_pad=3,height_pad=2,                       # 空间维度填充大小
+                use_prefetcher=True, pin_memory=True, persistent_workers=True,  # 多线程时最好开启
                 num_levels=num_levels, use_augment=True)
     
     # # 或者使用更安全的检测方式
@@ -105,13 +104,13 @@ if __name__ == '__main__':
 
 
     # checkpoint_path = "C:/Users/10335/Documents/code/research/ST_forecast/OpenSTL/work_dirs/simvp_padding_aug_all_deps/checkpoints/best-epoch=00-val_loss=0.053.ckpt"  # 替换为你的checkpoint路径
-    win_path = r"C:\Users\10335\work_dirs\simvp_padding_aug_all_deps_wsl\checkpoints\last.ckpt"
-    wsl_path = win_path.replace("\\", "/").replace("C:", "/mnt/c")
+    # win_path = r"C:\Users\10335\work_dirs\simvp_padding_aug_all_deps_wsl_daily2\checkpoints\last.ckpt"
+    # wsl_path = win_path.replace("\\", "/").replace("C:", "/mnt/c")
     # wsl_path = '/mnt/c/Users/10335/Documents/code/research/ST_forecast/OpenSTL/work_dirs/simvp_padding_aug_all_deps_wsl/checkpoints/best-epoch=01-val_loss=0.055.ckpt'
     # checkpoint_path = "/home/best.ckpt"
     # 🔑 使用Lightning的resume功能
     args = create_parser().parse_args([
-        '--ckpt_path', wsl_path,  # 直接传递checkpoint路径
+        # '--ckpt_path', wsl_path,  # 直接传递checkpoint路径
     ])
     args.profiler = None   # 或 'advanced'
     config = args.__dict__

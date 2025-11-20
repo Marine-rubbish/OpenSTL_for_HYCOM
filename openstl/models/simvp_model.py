@@ -1,5 +1,7 @@
 import torch
 from torch import nn
+from ..utils.mask_utils import _register_mask_hooks
+from typing import Optional
 
 from openstl.modules import (ConvSC, ConvNeXtSubBlock, ConvMixerSubBlock, GASubBlock, gInception_ST,
                              HorNetSubBlock, MLPMixerSubBlock, MogaSubBlock, PoolFormerSubBlock,
@@ -33,6 +35,13 @@ class SimVP_Model(nn.Module):
                 mlp_ratio=mlp_ratio, drop=drop, drop_path=drop_path)
 
     def forward(self, x_raw, **kwargs):
+        # handles = []
+        # if mask is not None:
+        #     # 确保 mask 在 cpu/gpu 与后续输入一致的位置
+        #     if not isinstance(mask, torch.Tensor):
+        #         raise ValueError("mask must be a torch.Tensor with shape (B,N,C,H,W)")
+        #     handles = _register_mask_hooks(self, mask, visualize=True, save_dir=None)
+            
         B, T, C, H, W = x_raw.shape
         x = x_raw.view(B*T, C, H, W)
 
@@ -45,6 +54,13 @@ class SimVP_Model(nn.Module):
 
         Y = self.dec(hid, skip)
         Y = Y.reshape(B, T, C, H, W)
+        
+        # # 移除 hooks 防止内存泄漏或下次调用被复用
+        # for h in handles:
+        #     try:
+        #         h.remove()
+        #     except Exception:
+        #         pass
         return Y
 
 
